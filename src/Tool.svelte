@@ -9,6 +9,8 @@
   let maxW = $state(0);
   let maxH = $state(0);
   let bg = $state('#ffffff');
+  let noBg = $state(false);
+  let status = $state('');
   let dragging = $state(false);
   let token = 0;
   let uid = 0;
@@ -40,7 +42,10 @@
     for (const it of items) {
       if (it.key === key) continue;
       try {
-        const r = await convert(it.file, settings);
+        if (settings.noBg) status = 'Menghapus latar… (pertama kali mengunduh model AI ±40 MB)';
+        const r = await convert(it.file, settings, (key, cur, total) => {
+          if (settings.noBg && total && /fetch/.test(key)) status = `Mengunduh model AI… ${Math.round((cur / total) * 100)}%`;
+        });
         if (t !== token) return;
         if (it.out) URL.revokeObjectURL(it.out.url);
         it.out = { ...r, url: URL.createObjectURL(r.blob), name: outName(it.name, r.ext) };
@@ -51,10 +56,11 @@
       }
       it.key = key;
     }
+    status = '';
   }
 
   $effect(() => {
-    const settings = { format, quality, maxW: Number(maxW) || 0, maxH: Number(maxH) || 0, bg };
+    const settings = { format, quality, maxW: Number(maxW) || 0, maxH: Number(maxH) || 0, bg, noBg };
     items.length;
     const t = ++token;
     untrack(() => run(settings, t));
@@ -108,7 +114,9 @@
   <label>Lebar maks (px) <input type="number" min="0" placeholder="asli" bind:value={maxW} /></label>
   <label>Tinggi maks (px) <input type="number" min="0" placeholder="asli" bind:value={maxH} /></label>
   <label>Latar (JPEG) <input type="color" bind:value={bg} /></label>
+  <label class="chk"><span><input type="checkbox" bind:checked={noBg} /> Hapus background</span></label>
 </div>
+{#if noBg}<p class="muted">Hasil transparan, paling baik disimpan sebagai PNG/WebP (JPEG akan diberi warna latar di atas). {status}</p>{/if}
 {#if format === 'png'}<p class="muted">PNG bersifat lossless, jadi slider kualitas tidak berpengaruh. Kecilkan ukuran lewat lebar/tinggi maks.</p>{/if}
 
 {#if items.length}
@@ -153,12 +161,14 @@
   .opts label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   select, input[type='number'] { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
   input[type='number'] { width: 110px; }
+  .opts .chk { justify-content: flex-end; }
+  .opts .chk span { display: flex; gap: 6px; align-items: center; color: var(--fg); font-size: 14px; }
   .bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 16px 0 8px; }
   .muted { color: var(--muted); font-size: 13px; }
   .error { color: var(--c-error); font-size: 13px; }
   .list { display: grid; gap: 8px; }
   .item { display: flex; gap: 12px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
-  .item img { width: 64px; height: 64px; object-fit: cover; border-radius: 4px; background: var(--surface); flex: none; }
+  .item img { width: 64px; height: 64px; object-fit: cover; border-radius: 4px; background: repeating-conic-gradient(var(--surface) 0 25%, var(--border) 0 50%) 0 0 / 12px 12px; flex: none; }
   .meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .act { display: flex; gap: 6px; }

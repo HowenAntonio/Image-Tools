@@ -7,9 +7,28 @@ export function formatOf(file) {
   return 'png';
 }
 
-export async function convert(file, { format, quality, maxW, maxH, bg }) {
-  const fmt = format === 'original' ? formatOf(file) : format;
-  const bmp = await createImageBitmap(file);
+// Hapus latar dengan model AI (ONNX) yang berjalan di browser. Library & model dimuat
+// saat pertama kali dipakai saja, hasilnya di-cache per file agar ganti format/ukuran tidak mengulang.
+const cutouts = new WeakMap();
+export function removeBg(file, onProgress) {
+  let p = cutouts.get(file);
+  if (!p) {
+    p = import('@imgly/background-removal')
+      .then((m) => m.removeBackground(file, { model: 'isnet_quint8', output: { format: 'image/png' }, progress: onProgress }))
+      .catch((e) => { cutouts.delete(file); throw e; });
+    cutouts.set(file, p);
+  }
+  return p;
+}
+
+export async function convert(file, { format, quality, maxW, maxH, bg, noBg }, onProgress) {
+  let fmt = format === 'original' ? formatOf(file) : format;
+  let src = file;
+  if (noBg) {
+    src = await removeBg(file, onProgress);
+    if (format === 'original') fmt = 'png'; // hasil transparan, JPEG akan kehilangan transparansinya
+  }
+  const bmp = await createImageBitmap(src);
   let w = bmp.width, h = bmp.height;
   const scale = Math.min(1, maxW > 0 ? maxW / w : 1, maxH > 0 ? maxH / h : 1);
   w = Math.max(1, Math.round(w * scale));
