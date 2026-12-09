@@ -11,6 +11,7 @@
   let bg = $state('#ffffff');
   let noBg = $state(false);
   let status = $state('');
+  let busy = $state(false);
   let dragging = $state(false);
   let token = 0;
   let uid = 0;
@@ -42,10 +43,7 @@
     for (const it of items) {
       if (it.key === key) continue;
       try {
-        if (settings.noBg) status = 'Menghapus latar… (pertama kali mengunduh model AI ±40 MB)';
-        const r = await convert(it.file, settings, (key, cur, total) => {
-          if (settings.noBg && total && /fetch/.test(key)) status = `Mengunduh model AI… ${Math.round((cur / total) * 100)}%`;
-        });
+        const r = await convert(it.file, settings);
         if (t !== token) return;
         if (it.out) URL.revokeObjectURL(it.out.url);
         it.out = { ...r, url: URL.createObjectURL(r.blob), name: outName(it.name, r.ext) };
@@ -56,11 +54,10 @@
       }
       it.key = key;
     }
-    status = '';
   }
 
   $effect(() => {
-    const settings = { format, quality, maxW: Number(maxW) || 0, maxH: Number(maxH) || 0, bg, noBg };
+    const settings = { format, quality, maxW: Number(maxW) || 0, maxH: Number(maxH) || 0, bg };
     items.length;
     const t = ++token;
     untrack(() => run(settings, t));
@@ -74,19 +71,52 @@
     Object.assign(document.createElement('a'), { href: url, download: name }).click();
   }
 
-  async function downloadAll() {
+  // Hasil akhir untuk di-download. Hapus background baru diproses di sini (bukan saat checkbox dicentang).
+  async function finalOut(it) {
+    if (!noBg) return { blob: it.out.blob, name: it.out.name, ext: it.out.ext };
+    const settings = { format, quality, maxW: Number(maxW) || 0, maxH: Number(maxH) || 0, bg, noBg: true };
+    const key = JSON.stringify(settings);
+    if (it.cutKey !== key) {
+      const r = await convert(it.file, settings, (k, cur, total) => {
+        if (total && /fetch/.test(k)) status = `Mengunduh model AI… ${Math.round((cur / total) * 100)}%`;
+      });
+      it.cut = { blob: r.blob, ext: r.ext, name: outName(it.name, r.ext) };
+      it.cutKey = key;
+    }
+    return it.cut;
+  }
+
+  async function withBusy(fn) {
+    busy = true;
+    status = noBg ? 'Menghapus background… (pertama kali mengunduh model AI ±40 MB)' : 'Menyiapkan file…';
+    try { await fn(); }
+    catch (e) { alert(e.message || 'Gagal memproses gambar'); }
+    finally { busy = false; status = ''; }
+  }
+
+  const downloadOne = (it) => withBusy(async () => {
+    const o = await finalOut(it);
+    const url = URL.createObjectURL(o.blob);
+    save(url, o.name);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  const downloadAll = () => withBusy(async () => {
     const used = new Set();
     const files = [];
+    let n = 0;
     for (const i of done) {
-      let name = i.out.name, n = 1;
-      while (used.has(name)) name = outName(i.out.name, '').replace(/\.$/, '') + `-${++n}.` + i.out.ext;
+      status = noBg ? `Menghapus background… (${++n}/${done.length})` : status;
+      const o = await finalOut(i);
+      let name = o.name, k = 1;
+      while (used.has(name)) name = outName(o.name, '').replace(/\.$/, '') + `-${++k}.` + o.ext;
       used.add(name);
-      files.push({ name, data: new Uint8Array(await i.out.blob.arrayBuffer()) });
+      files.push({ name, data: new Uint8Array(await o.blob.arrayBuffer()) });
     }
     const url = URL.createObjectURL(new Blob([makeZip(files)], { type: 'application/zip' }));
     save(url, 'gambar.zip');
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  });
 
   const pct = (a, b) => (a ? Math.round((1 - b / a) * 100) : 0);
 </script>
@@ -116,14 +146,14 @@
   <label>Latar (JPEG) <input type="color" bind:value={bg} /></label>
   <label class="chk"><span><input type="checkbox" bind:checked={noBg} /> Hapus background</span></label>
 </div>
-{#if noBg}<p class="muted">Hasil transparan, paling baik disimpan sebagai PNG/WebP (JPEG akan diberi warna latar di atas). {status}</p>{/if}
+{#if noBg}<p class="muted">Background baru dihapus saat kamu menekan Download (preview di bawah masih gambar asli). Hasil transparan, paling baik PNG/WebP; JPEG diberi warna latar.</p>{/if}
 {#if format === 'png'}<p class="muted">PNG bersifat lossless, jadi slider kualitas tidak berpengaruh. Kecilkan ukuran lewat lebar/tinggi maks.</p>{/if}
 
 {#if items.length}
   <div class="bar">
     <strong>{items.length} gambar</strong>
     {#if done.length}<span class="muted">{fmtSize(totalIn)} → {fmtSize(totalOut)} ({pct(totalIn, totalOut)}% lebih kecil)</span>{/if}
-    <button onclick={downloadAll} disabled={!done.length}>Download semua (.zip)</button>
+    <button onclick={downloadAll} disabled={!done.length || busy}>Download semua (.zip)</button>
     <button onclick={clear}>Hapus semua</button>
   </div>
 
@@ -143,12 +173,16 @@
           {/if}
         </div>
         <div class="act">
-          <button onclick={() => save(it.out.url, it.out.name)} disabled={!it.out}>Download</button>
+          <button onclick={() => downloadOne(it)} disabled={!it.out || busy}>Download</button>
           <button onclick={() => remove(it.id)} aria-label="hapus">✕</button>
         </div>
       </div>
     {/each}
   </div>
+{/if}
+
+{#if busy}
+  <div class="loading" role="status"><span class="spin"></span><span>{status}</span></div>
 {/if}
 
 <p class="muted">Gambar diproses di browser Anda dan tidak diunggah ke mana pun.</p>
@@ -172,5 +206,8 @@
   .meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .act { display: flex; gap: 6px; }
+  .loading { position: fixed; inset: 0; display: flex; gap: 12px; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bg) 80%, transparent); z-index: 10; font-weight: 600; }
+  .spin { width: 22px; height: 22px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>
